@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Super Planner + Notify</title>
+    
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/4345/4345573.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    
+    <style>
+        :root {
+            --primary: #6366f1;
+            --work: #f43f5e;
+            --home: #10b981;
+            --health: #f59e0b;
+            --bg: #f8fafc;
+            --card: #ffffff;
+        }
+
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: var(--bg);
+            margin: 0; padding: 15px;
+            display: flex; justify-content: center;
+        }
+
+        .container {
+            width: 100%; max-width: 480px;
+            background: var(--card);
+            border-radius: 30px;
+            padding: 25px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.05);
+        }
+
+        header { text-align: center; margin-bottom: 25px; }
+        #clock { font-size: 2.5rem; font-weight: 800; color: var(--primary); letter-spacing: -1px; }
+        #quote { font-size: 0.85rem; color: #64748b; font-style: italic; margin-top: 10px; min-height: 40px; }
+
+        .progress-wrapper { background: #e2e8f0; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 25px; }
+        #bar { background: linear-gradient(90deg, var(--primary), #a855f7); width: 0%; height: 100%; transition: 0.6s ease; }
+
+        .input-box { display: grid; gap: 10px; margin-bottom: 25px; }
+        .input-row { display: flex; gap: 8px; }
+        input, select { padding: 14px; border: 1.5px solid #e2e8f0; border-radius: 14px; font-size: 16px; outline: none; }
+        #taskInput { flex-grow: 1; }
+        
+        .add-btn { 
+            background: var(--primary); color: white; border: none; 
+            border-radius: 14px; padding: 15px; font-weight: 700; cursor: pointer;
+        }
+
+        .task-item {
+            display: flex; align-items: center; padding: 16px;
+            border-radius: 18px; margin-bottom: 12px;
+            background: #fff; border: 1px solid #f1f5f9;
+        }
+        .task-item.done { opacity: 0.5; }
+        .cat-tag { width: 4px; height: 30px; border-radius: 2px; margin-right: 12px; }
+        .cat-work { background: var(--work); }
+        .cat-home { background: var(--home); }
+        .cat-health { background: var(--health); }
+
+        .time { font-weight: 800; font-size: 0.8rem; color: #94a3b8; width: 50px; }
+        .text { flex-grow: 1; font-weight: 600; font-size: 15px; }
+        .done .text { text-decoration: line-through; }
+
+        .check-btn { width: 26px; height: 26px; border: 2px solid #cbd5e1; border-radius: 8px; margin-right: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        .checked { background: var(--primary); border-color: var(--primary); color: white; }
+
+        /* Кнопка уведомлений */
+        #notifyBtn {
+            background: #fee2e2; color: #ef4444; border: none; padding: 8px 15px;
+            border-radius: 10px; font-size: 0.7rem; font-weight: 700; margin-bottom: 15px;
+            width: 100%; cursor: pointer; display: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <button id="notifyBtn" onclick="requestNotify()">🔔 Включить уведомления</button>
+        <div id="clock">00:00</div>
+        <div id="quote">Загрузка мотивации...</div>
+    </header>
+
+    <div class="progress-wrapper">
+        <div id="bar"></div>
+    </div>
+
+    <div class="input-box">
+        <div class="input-row">
+            <input type="time" id="taskTime">
+            <select id="taskCat">
+                <option value="work">💼</option>
+                <option value="home">🏠</option>
+                <option value="health">🍏</option>
+            </select>
+        </div>
+        <input type="text" id="taskInput" placeholder="Что планируем?">
+        <button class="add-btn" onclick="addTask()">Добавить задачу</button>
+    </div>
+
+    <div id="list"></div>
+</div>
+
+<audio id="popSound" src="https://assets.mixkit.co/active_storage/sfx/2571/2571-preview.mp3"></audio>
+<audio id="alertSound" src="https://assets.mixkit.co/active_storage/sfx/951/951-preview.mp3"></audio>
+
+<script>
+    let tasks = JSON.parse(localStorage.getItem('tasks_v3')) || [];
+    let notifiedTasks = new Set(); // Чтобы не спамить об одной задаче
+
+    function updateClock() {
+        const now = new Date();
+        const timeStr = now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        document.getElementById('clock').innerText = timeStr;
+        checkDeadlines(timeStr);
+    }
+    setInterval(updateClock, 1000);
+
+    // Запрос прав на уведомления
+    if (Notification.permission !== "granted") {
+        document.getElementById('notifyBtn').style.display = "block";
+    }
+
+    function requestNotify() {
+        Notification.requestPermission().then(permission => {
+            if (permission === "granted") {
+                document.getElementById('notifyBtn').style.display = "none";
+                new Notification("Ура!", { body: "Теперь я буду присылать напоминания" });
+            }
+        });
+    }
+
+    function checkDeadlines(currentTime) {
+        tasks.forEach(t => {
+            if (!t.done && t.time === currentTime && !notifiedTasks.has(t.id)) {
+                sendAlert(t);
+                notifiedTasks.add(t.id);
+            }
+        });
+    }
+
+    function sendAlert(task) {
+        document.getElementById('alertSound').play();
+        if (Notification.permission === "granted") {
+            new Notification("Пора действовать!", {
+                body: `Задача: ${task.name}`,
+                icon: "https://cdn-icons-png.flaticon.com/512/4345/4345573.png"
+            });
+        } else {
+            alert(`⏰ ВРЕМЯ ПРИШЛО: ${task.name}`);
+        }
+    }
+
+    function addTask() {
+        const time = document.getElementById('taskTime').value;
+        const name = document.getElementById('taskInput').value;
+        const cat = document.getElementById('taskCat').value;
+        if (!time || !name) return;
+        tasks.push({ id: Date.now(), time, name, cat, done: false });
+        tasks.sort((a,b) => a.time.localeCompare(b.time));
+        save();
+        document.getElementById('taskInput').value = '';
+    }
+
+    function toggle(id) {
+        tasks = tasks.map(t => {
+            if (t.id === id) {
+                if (!t.done) document.getElementById('popSound').play();
+                return { ...t, done: !t.done };
+            }
+            return t;
+        });
+        save();
+    }
+
+    function del(id) {
+        tasks = tasks.filter(t => t.id !== id);
+        save();
+    }
+
+    function save() {
+        localStorage.setItem('tasks_v3', JSON.stringify(tasks));
+        render();
+    }
+
+    function render() {
+        const listDiv = document.getElementById('list');
+        listDiv.innerHTML = '';
+        let doneCount = 0;
+        tasks.forEach(t => {
+            if (t.done) doneCount++;
+            const item = document.createElement('div');
+            item.className = `task-item ${t.done ? 'done' : ''}`;
+            item.innerHTML = `
+                <div class="check-btn ${t.done ? 'checked' : ''}" onclick="toggle(${t.id})">${t.done ? '✓' : ''}</div>
+                <div class="cat-tag cat-${t.cat}"></div>
+                <div class="time">${t.time}</div>
+                <div class="text">${t.name}</div>
+                <button style="background:none; border:none; color:#cbd5e1; cursor:pointer;" onclick="del(${t.id})">×</button>
+            `;
+            listDiv.appendChild(item);
+        });
+        const percent = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0;
+        document.getElementById('bar').style.width = percent + '%';
+        if (percent === 100 && tasks.length > 0) confetti({ particleCount: 100 });
+    }
+
+    const quotes = ["Сделай сегодня то, что другие не хотят.", "Успех — это сумма малых усилий.", "Твоё время ограничено."];
+    document.getElementById('quote').innerText = quotes[Math.floor(Math.random()*quotes.length)];
+    render();
+</script>
+</body>
+</html>
